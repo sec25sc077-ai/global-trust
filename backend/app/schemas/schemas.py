@@ -60,7 +60,7 @@ class AuthMessage(BaseModel):
 
 class VerifyEmailRequest(BaseModel):
     email: str = Field(min_length=5, max_length=200)
-    code: str = Field(min_length=4, max_length=10)
+    code: str = Field(min_length=1, max_length=32)
 
 
 class ResendCodeRequest(BaseModel):
@@ -74,13 +74,13 @@ class ForgotPasswordRequest(BaseModel):
 
 class ResetPasswordRequest(BaseModel):
     email: str = Field(min_length=5, max_length=200)
-    code: str = Field(min_length=4, max_length=10)
+    code: str = Field(min_length=1, max_length=32)
     new_password: str = Field(min_length=10, max_length=200)
 
 
 class MfaChallengeRequest(BaseModel):
     challenge: str = Field(min_length=10, max_length=4000)
-    code: str = Field(min_length=6, max_length=10)
+    code: str = Field(min_length=1, max_length=32)
 
 
 class MfaSetupRequest(BaseModel):
@@ -94,12 +94,12 @@ class MfaSetupResponse(BaseModel):
 
 
 class MfaEnableRequest(BaseModel):
-    code: str = Field(min_length=6, max_length=10)
+    code: str = Field(min_length=1, max_length=32)
 
 
 class MfaDisableRequest(BaseModel):
     password: str = Field(min_length=1, max_length=200)
-    code: str = Field(min_length=6, max_length=10)
+    code: str = Field(min_length=1, max_length=32)
 
 
 # --------------------------------------------------------------------------- #

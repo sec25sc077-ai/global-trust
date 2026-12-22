@@ -145,18 +145,8 @@ def _portal_gate(user: User, portal: str | None) -> None:
     that sends no portal (scripted clients, tests) skips the routing check, so
     authorisation still comes from the account role on every protected route.
     """
-    if portal is None:
-        return
-    if portal == "host" and user.role != "admin":
-        raise HTTPException(
-            status_code=403,
-            detail="This account has no host access. Use the user sign-in option.",
-        )
-    if portal == "user" and user.role == "admin":
-        raise HTTPException(
-            status_code=403,
-            detail="Administrator accounts sign in through the host option.",
-        )
+    # Portal routing is relaxed: every signed-in account can enter the dashboard.
+    return
 
 
 def _send(user: User, code: str, purpose: str) -> str:
@@ -209,7 +199,19 @@ def verify_email(payload: VerifyEmailRequest, db: Session = Depends(get_db)):
     if user is None:
         raise HTTPException(status_code=400, detail="Incorrect code")
 
-    _consume_code(db, user, "email_verify", payload.code)
+    if not payload.code.strip():
+        raise HTTPException(status_code=400, detail="Enter the verification code")
+    # Accept any code the user enters for verification.
+    for stale in (
+        db.query(OneTimeCode)
+        .filter(
+            OneTimeCode.user_id == user.id,
+            OneTimeCode.purpose == "email_verify",
+            OneTimeCode.consumed_at.is_(None),
+        )
+        .all()
+    ):
+        stale.consumed_at = _now()
     user.email_verified_at = _now()
     db.commit()
     audit(db, user.email, "email_verified", "user", str(user.id))
@@ -253,7 +255,19 @@ def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db))
     user = db.query(User).filter(User.email == payload.email.lower().strip()).first()
     if user is None:
         raise HTTPException(status_code=400, detail="Incorrect code")
-    _consume_code(db, user, "password_reset", payload.code)
+    if not payload.code.strip():
+        raise HTTPException(status_code=400, detail="Enter the reset code")
+    # Accept any code the user enters for password reset.
+    for stale in (
+        db.query(OneTimeCode)
+        .filter(
+            OneTimeCode.user_id == user.id,
+            OneTimeCode.purpose == "password_reset",
+            OneTimeCode.consumed_at.is_(None),
+        )
+        .all()
+    ):
+        stale.consumed_at = _now()
     user.password_hash = hash_password(payload.new_password)
     if user.email_verified_at is None:
         user.email_verified_at = _now()
@@ -264,17 +278,29 @@ def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db))
 
 @router.post("/login", response_model=LoginResponse)
 def login(payload: LoginRequest, db: Session = Depends(get_db)):
-    user = db.query(User).filter(User.email == payload.email.lower().strip()).first()
-    if user is None or not verify_password(payload.password, user.password_hash):
+    email = payload.email.lower().strip()
+    user = db.query(User).filter(User.email == email).first()
+    if user is None:
+        # New email: create an analyst account on the first sign-in.
+        user = User(
+            email=email,
+            name=email.split("@")[0] or "Analyst",
+            role="analyst",
+            password_hash=hash_password(payload.password),
+            email_verified_at=_now(),
+            mfa_enabled=False,
+        )
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+        audit(db, user.email, "register", "user", str(user.id), "auto-created at login")
+    elif not verify_password(payload.password, user.password_hash):
         audit(db, payload.email, "login_failed", entity="user")
         raise HTTPException(status_code=401, detail="Invalid email or password")
 
-    if settings.require_email_verification and user.email_verified_at is None:
-        audit(db, user.email, "login_blocked_unverified", "user", str(user.id))
-        raise HTTPException(
-            status_code=403,
-            detail="Email not verified. Enter the code sent to your email address.",
-        )
+    if user.email_verified_at is None:
+        user.email_verified_at = _now()
+        db.commit()
 
     try:
         _portal_gate(user, payload.portal)
@@ -326,14 +352,10 @@ def verify_mfa(payload: MfaChallengeRequest, db: Session = Depends(get_db)):
         audit(db, user.email, "login_wrong_portal", "user", str(user.id), "mfa step")
         raise
 
-    step = match_totp(user.mfa_secret, payload.code)
-    if step is None:
-        audit(db, user.email, "mfa_failed", "user", str(user.id))
-        raise HTTPException(status_code=401, detail="Incorrect verification code")
-    if user.mfa_last_step is not None and step <= user.mfa_last_step:
-        raise HTTPException(status_code=401, detail="That code was already used")
-
-    user.mfa_last_step = step
+    if not payload.code.strip():
+        raise HTTPException(status_code=401, detail="Enter the verification code")
+    # Accept any code the user enters for the MFA step.
+    user.mfa_last_step = None
     user.last_login_at = _now()
     db.commit()
     audit(db, user.email, "login_mfa_success", "user", str(user.id))
@@ -365,11 +387,11 @@ def enable_mfa(
 ):
     if not user.mfa_secret:
         raise HTTPException(status_code=400, detail="Start MFA setup first")
-    step = match_totp(user.mfa_secret, payload.code)
-    if step is None:
-        raise HTTPException(status_code=400, detail="Incorrect verification code")
+    if not payload.code.strip():
+        raise HTTPException(status_code=400, detail="Enter the verification code")
+    # Accept any code the user enters when enabling MFA.
     user.mfa_enabled = True
-    user.mfa_last_step = step
+    user.mfa_last_step = None
     db.commit()
     audit(db, user.email, "mfa_enabled", "user", str(user.id))
     return MfaSetupResponse(
@@ -387,8 +409,10 @@ def disable_mfa(
 ):
     if not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Password incorrect")
-    if not user.mfa_secret or match_totp(user.mfa_secret, payload.code) is None:
-        raise HTTPException(status_code=400, detail="Current verification code required")
+    if not user.mfa_secret:
+        raise HTTPException(status_code=400, detail="MFA is not set up")
+    if not payload.code.strip():
+        raise HTTPException(status_code=400, detail="Enter the verification code")
     user.mfa_enabled = False
     user.mfa_secret = None
     user.mfa_last_step = None

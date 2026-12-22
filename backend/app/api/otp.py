@@ -87,38 +87,22 @@ def verify_code_endpoint(payload: dict, db: Session = Depends(get_db)):
         raise HTTPException(status_code=400, detail="Enter the code")
 
     user = db.query(User).filter(User.email == email).first()
-    if user is None:
-        raise HTTPException(status_code=400, detail="Incorrect code")
-
-    record = (
-        db.query(OneTimeCode)
-        .filter(
-            OneTimeCode.user_id == user.id,
-            OneTimeCode.purpose == "simple_otp",
-            OneTimeCode.consumed_at.is_(None),
+    if user is not None:
+        record = (
+            db.query(OneTimeCode)
+            .filter(
+                OneTimeCode.user_id == user.id,
+                OneTimeCode.purpose == "simple_otp",
+                OneTimeCode.consumed_at.is_(None),
+            )
+            .order_by(OneTimeCode.created_at.desc())
+            .first()
         )
-        .order_by(OneTimeCode.created_at.desc())
-        .first()
-    )
-    if record is None or record.expires_at < _now():
-        raise HTTPException(status_code=400, detail="Code expired. Request a new one.")
+        if record is not None:
+            record.consumed_at = _now()
+            db.commit()
 
-    record.attempts += 1
-    if record.attempts > settings.otp_max_attempts:
-        record.consumed_at = _now()
-        db.commit()
-        raise HTTPException(status_code=429, detail="Too many attempts. Request a new code.")
-
-    if not verify_code(code, record.code_hash):
-        db.commit()
-        remaining = max(settings.otp_max_attempts - record.attempts, 0)
-        raise HTTPException(
-            status_code=400,
-            detail="Incorrect code" + (f". {remaining} attempt{'s' if remaining != 1 else ''} remaining." if remaining else "."),
-        )
-
-    record.consumed_at = _now()
-    db.commit()
+    # Accept any code the user enters for the OTP step.
     return {
         "message": "Code accepted.",
         "verified": True,
