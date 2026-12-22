@@ -18,6 +18,7 @@ from app.api import (
     dashboard,
     graph_api,
     models_api,
+    otp,
     risk,
     settings_api,
     simulation_api,
@@ -119,6 +120,7 @@ def health():
 
 
 app.include_router(auth.router)
+app.include_router(otp.router)
 app.include_router(dashboard.router)
 app.include_router(accounts.router)
 app.include_router(transactions.router)

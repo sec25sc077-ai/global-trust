@@ -181,6 +181,13 @@ class Settings:
         return not self.email_configured and self.environment != "production"
 
     @property
+    def simple_otp_code_exposed(self) -> bool:
+        """Allow /api/otp/request to echo the generated code back.
+        Intended only for local testing. Keep false in production unless you
+        accept that OTPs may be visible in API responses."""
+        return _bool("EXPOSE_SIMPLE_OTP_CODE", False)
+
+    @property
     def ai_configured(self) -> bool:
         return bool(self.gemini_api_key)
 
