@@ -10,12 +10,16 @@ from app.config import settings
 from app.database.db import get_db
 from app.models import OneTimeCode, User
 from app.security.otp import generate_code, hash_code, verify_code
-from app.security.security import _now
+from app.services.emailer import send_code
 
 router = APIRouter(prefix="/api/otp", tags=["otp"])
 
 # Per-account in-memory throttle for the simple request path.
 _requested: dict[str, float] = {}
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 @router.post("/request", response_model=dict)
@@ -61,11 +65,12 @@ def request_otp(payload: dict, db: Session = Depends(get_db), request: Request =
     )
     db.commit()
 
-    reveal_code = getattr(settings, "expose_simple_otp_code", False)
+    delivery = send_code(user.email, code, "simple_otp")
+    reveal_code = settings.simple_otp_code_exposed
     dev_code = code if reveal_code else None
     return {
         "message": "If that account exists, a code has been sent.",
-        "delivery": "logged",
+        "delivery": delivery,
         "dev_code": dev_code,
         "expires_in": int(settings.otp_ttl_minutes * 60),
         "request_ip": ip,
@@ -118,5 +123,6 @@ def verify_code_endpoint(payload: dict, db: Session = Depends(get_db)):
         "message": "Code accepted.",
         "verified": True,
     }
+
 
 __all__ = ["router"]

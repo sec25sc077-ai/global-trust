@@ -137,6 +137,7 @@ class Settings:
             or os.getenv("BREVO_SENDER_NAME", "").strip()
             or "Global TrustNet"
         )
+        self.resend_api_key: str = os.getenv("RESEND_API_KEY", "").strip()
         self.smtp2go_api_key: str = os.getenv("SMTP2GO_API_KEY", "").strip()
         self.mailjet_api_key: str = os.getenv("MAILJET_API_KEY", "").strip()
         self.mailjet_api_secret: str = os.getenv("MAILJET_API_SECRET", "").strip()
@@ -153,6 +154,7 @@ class Settings:
         configured = [
             name
             for name, ready in (
+                ("resend", bool(self.resend_api_key and self.mail_from)),
                 ("smtp2go", bool(self.smtp2go_api_key and self.mail_from)),
                 (
                     "mailjet",

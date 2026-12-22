@@ -23,6 +23,7 @@ logger = logging.getLogger("trustnet.email")
 SUBJECTS = {
     "email_verify": "Verify your Global TrustNet email address",
     "password_reset": "Reset your Global TrustNet password",
+    "simple_otp": "Your Global TrustNet verification code",
 }
 
 Result = tuple[bool, str]
@@ -93,6 +94,23 @@ def _mailjet(client: httpx.Client, to: str, subject: str, body: str) -> Result:
     return True, f"HTTP {response.status_code}"
 
 
+def _resend(client: httpx.Client, to: str, subject: str, body: str) -> Result:
+    sender = settings.mail_from
+    if "<" not in sender:
+        sender = f"{settings.mail_from_name} <{sender}>"
+    response = client.post(
+        "https://api.resend.com/emails",
+        headers={
+            "Authorization": f"Bearer {settings.resend_api_key}",
+            "Content-Type": "application/json",
+        },
+        json={"from": sender, "to": [to], "subject": subject, "text": body},
+    )
+    if response.status_code >= 400:
+        return False, f"HTTP {response.status_code} {response.text[:300]}"
+    return True, response.text[:120]
+
+
 def _smtp2go(client: httpx.Client, to: str, subject: str, body: str) -> Result:
     response = client.post(
         "https://api.smtp2go.com/v3/email/send",
@@ -118,6 +136,7 @@ def _smtp2go(client: httpx.Client, to: str, subject: str, body: str) -> Result:
 
 
 SENDERS: dict[str, Callable[[httpx.Client, str, str, str], Result]] = {
+    "resend": _resend,
     "brevo": _brevo,
     "sendgrid": _sendgrid,
     "mailjet": _mailjet,
